@@ -1,0 +1,190 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { LongSttController, type SttSnapshot } from "@/modules/stt/controller";
+import { createMockRecognitionFactory, type MockRecognitionFactory } from "@/modules/stt/adapters/mockAdapter";
+
+function setup(opts: Partial<ConstructorParameters<typeof LongSttController>[0]> = {}) {
+  const factory: MockRecognitionFactory = createMockRecognitionFactory();
+  const snapshots: SttSnapshot[] = [];
+  const controller = new LongSttController({
+    factory: factory.create,
+    mode: "continuous",
+    restartDelayMs: 100,
+    watchdogMs: 10_000,
+    onUpdate: (s) => snapshots.push(s),
+    ...opts,
+  });
+  const last = () => snapshots[snapshots.length - 1];
+  return { factory, controller, snapshots, last };
+}
+
+describe("LongSttController", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("configures recognition for Korean and starts listening", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    expect(rec.lang).toBe("ko-KR");
+    expect(rec.continuous).toBe(true);
+    expect(rec.interimResults).toBe(true);
+    expect(rec.startCalls).toBe(1);
+    rec.emitStart();
+    expect(last().status).toBe("listening");
+  });
+
+  it("uses continuous=false in restart mode", () => {
+    const { factory, controller } = setup({ mode: "restart" });
+    controller.start();
+    expect(factory.latest().continuous).toBe(false);
+  });
+
+  it("shows committed + interim text while speaking", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "사랑하는 자여", isFinal: true }, { transcript: "네 영혼이", isFinal: false }]);
+    expect(last().finalText).toBe("사랑하는 자여");
+    expect(last().interimText).toBe("네 영혼이");
+    expect(last().transcript).toBe("사랑하는 자여 네 영혼이");
+  });
+
+  it("keeps the whole long verse across 5 forced onend restarts", () => {
+    const { factory, controller, last } = setup();
+    const segments = [
+      "복 있는 사람은 악인들의 꾀를 따르지 아니하며",
+      "죄인들의 길에 서지 아니하며 오만한 자들의 자리에 앉지 아니하고",
+      "오직 여호와의 율법을 즐거워하여 그의 율법을 주야로 묵상하는도다",
+      "그는 시냇가에 심은 나무가 철을 따라 열매를 맺으며",
+      "그 잎사귀가 마르지 아니함 같으니",
+      "그가 하는 모든 일이 다 형통하리로다",
+    ];
+    controller.start();
+    segments.forEach((seg, i) => {
+      const rec = factory.latest();
+      rec.emitStart();
+      rec.emitResults([{ transcript: seg, isFinal: true }]);
+      if (i < segments.length - 1) {
+        rec.emitEnd();
+        vi.advanceTimersByTime(100);
+      }
+    });
+    expect(factory.instances).toHaveLength(6);
+    expect(last().restarts).toBe(5);
+    expect(last().transcript).toBe(segments.join(" "));
+  });
+
+  it("commits the pending interim text when the session ends without a final", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "하나님이 세상을", isFinal: false }]);
+    rec.emitEnd();
+    vi.advanceTimersByTime(100);
+    const rec2 = factory.latest();
+    rec2.emitStart();
+    rec2.emitResults([{ transcript: "이처럼 사랑하사", isFinal: true }]);
+    expect(last().transcript).toBe("하나님이 세상을 이처럼 사랑하사");
+  });
+
+  it("removes Android cumulative duplicates in continuous mode", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "사랑하는 자여", isFinal: true }]);
+    rec.emitResults([
+      { transcript: "사랑하는 자여", isFinal: true },
+      { transcript: "사랑하는 자여 네 영혼이 잘됨 같이", isFinal: true },
+    ], 1);
+    expect(last().transcript).toBe("사랑하는 자여 네 영혼이 잘됨 같이");
+  });
+
+  it("stops restarting after a manual stop and keeps the text", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "구하라 그러면", isFinal: true }, { transcript: "너희에게 주실 것이요", isFinal: false }]);
+    controller.stop();
+    expect(last().status).toBe("stopped");
+    expect(last().transcript).toBe("구하라 그러면 너희에게 주실 것이요");
+    rec.emitEnd();
+    vi.advanceTimersByTime(1000);
+    expect(factory.instances).toHaveLength(1);
+    expect(rec.abortCalls + rec.stopCalls).toBeGreaterThan(0);
+  });
+
+  it("treats permission errors as fatal", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitError("not-allowed");
+    rec.emitEnd();
+    vi.advanceTimersByTime(1000);
+    expect(last().status).toBe("error");
+    expect(last().error).toBe("not-allowed");
+    expect(factory.instances).toHaveLength(1);
+  });
+
+  it("recovers from no-speech errors by restarting", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitError("no-speech");
+    rec.emitEnd();
+    vi.advanceTimersByTime(100);
+    expect(factory.instances).toHaveLength(2);
+    expect(last().status).toBe("restarting");
+  });
+
+  it("retries when start() throws InvalidStateError", () => {
+    const factory = createMockRecognitionFactory({ throwOnStartTimes: 1 });
+    const controller = new LongSttController({ factory: factory.create, mode: "continuous", restartDelayMs: 100 });
+    controller.start();
+    expect(factory.latest().startCalls).toBe(1);
+    vi.advanceTimersByTime(100);
+    expect(factory.instances.length).toBe(2);
+    expect(factory.latest().startCalls).toBe(1);
+  });
+
+  it("forces a restart when the engine hangs without events (watchdog)", () => {
+    const { factory, controller, last } = setup({ watchdogMs: 5000 });
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "여호와는 나의 목자시니", isFinal: false }]);
+    vi.advanceTimersByTime(5000);
+    expect(rec.abortCalls).toBe(1);
+    vi.advanceTimersByTime(100);
+    expect(factory.instances).toHaveLength(2);
+    expect(last().transcript).toBe("여호와는 나의 목자시니");
+  });
+
+  it("gives up with an error after too many empty rapid restarts", () => {
+    const { factory, controller, last } = setup({ maxEmptyRestarts: 3 });
+    controller.start();
+    for (let i = 0; i < 5; i++) {
+      const rec = factory.latest();
+      rec.emitEnd();
+      vi.advanceTimersByTime(100);
+    }
+    expect(last().status).toBe("error");
+    expect(last().error).toBe("restart-loop");
+    expect(factory.instances).toHaveLength(4);
+  });
+
+  it("reset clears the transcript", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "가나다", isFinal: true }]);
+    controller.reset();
+    expect(last().transcript).toBe("");
+    expect(last().status).toBe("idle");
+  });
+});

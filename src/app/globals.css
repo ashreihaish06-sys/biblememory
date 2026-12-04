@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+:root {
+  --font-ko: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+}
+
+html,
+body {
+  font-family: var(--font-ko);
+  -webkit-tap-highlight-color: transparent;
+  word-break: keep-all;
+}
