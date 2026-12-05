@@ -99,7 +99,8 @@ export function gradeRecitation(reference: string, hypothesis: string, opts: Gra
         const left = dp[i * W + (j - 1)] + 1;
         let best = diag;
         let move = 1;
-        if (up < best) {
+        // 동점일 때는 앞쪽 어절에 먼저 매칭되도록 up(뒤쪽 원문 누락 처리)을 우선한다
+        if (up <= best) {
           best = up;
           move = 2;
         }
@@ -161,8 +162,10 @@ export function gradeRecitation(reference: string, hypothesis: string, opts: Gra
     }
   }
   const progress = R === 0 ? 0 : (lastSpoken + 1) / R;
+  const matchedChars = statuses.filter((s) => s === "correct" || s === "similar").length;
+  const matchedRatio = R === 0 ? 0 : matchedChars / R;
   const tail = words.slice(-Math.min(2, words.length));
-  const reachedEnd = tail.some((w) => w.status === "correct" || w.status === "similar");
+  const reachedEnd = R > 0 && matchedRatio >= 0.65 && tail.some((w) => w.status === "correct" || w.status === "similar");
 
   return {
     score: Math.round(score * 1000) / 1000,

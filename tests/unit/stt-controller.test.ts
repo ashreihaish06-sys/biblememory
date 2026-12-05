@@ -164,7 +164,7 @@ describe("LongSttController", () => {
     expect(last().transcript).toBe("여호와는 나의 목자시니");
   });
 
-  it("gives up with an error after too many empty rapid restarts", () => {
+  it("gives up with an error after too many empty rapid restarts when nothing was spoken", () => {
     const { factory, controller, last } = setup({ maxEmptyRestarts: 3 });
     controller.start();
     for (let i = 0; i < 5; i++) {
@@ -175,6 +175,81 @@ describe("LongSttController", () => {
     expect(last().status).toBe("error");
     expect(last().error).toBe("restart-loop");
     expect(factory.instances).toHaveLength(4);
+  });
+
+  it("finishes cleanly as stopped (preserving transcript) after silence when speech was already captured", () => {
+    const { factory, controller, last } = setup({ maxEmptyRestarts: 2 });
+    controller.start();
+    const rec1 = factory.latest();
+    rec1.emitStart();
+    rec1.emitResults([{ transcript: "사랑하는 자여 네 영혼이 잘됨 같이", isFinal: true }]);
+    rec1.emitEnd();
+    vi.advanceTimersByTime(100);
+
+    // 이후 침묵으로 빈 세션들이 종료됨
+    for (let i = 0; i < 3; i++) {
+      const rec = factory.latest();
+      rec.emitEnd();
+      vi.advanceTimersByTime(100);
+    }
+    expect(last().status).toBe("stopped");
+    expect(last().error).toBeNull();
+    expect(last().transcript).toBe("사랑하는 자여 네 영혼이 잘됨 같이");
+  });
+
+  it("never erases interim speech when Android emits an empty isFinal result on silence", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "하나님이 세상을 이처럼 사랑하사", isFinal: false }]);
+    expect(last().transcript).toBe("하나님이 세상을 이처럼 사랑하사");
+
+    // Android Chrome이 침묵 직후 빈 문자열 final을 보내는 케이스
+    rec.emitResults([{ transcript: "", isFinal: true }], 0);
+    expect(last().transcript).toBe("하나님이 세상을 이처럼 사랑하사");
+    expect(last().finalText).toBe("하나님이 세상을 이처럼 사랑하사");
+  });
+
+  it("captures earlier finalized slots even when resultIndex skips ahead", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "사랑하는 자여", isFinal: false }], 0);
+    // slot 0이 조용히 isFinal=true로 바뀌면서 resultIndex=1로 점프하는 Android 케이스
+    rec.emitResults(
+      [
+        { transcript: "사랑하는 자여 네 영혼이", isFinal: true },
+        { transcript: "잘됨 같이", isFinal: false },
+      ],
+      1,
+    );
+    expect(last().finalText).toBe("사랑하는 자여 네 영혼이");
+    expect(last().interimText).toBe("잘됨 같이");
+    expect(last().transcript).toBe("사랑하는 자여 네 영혼이 잘됨 같이");
+  });
+
+  it("captures late final result flushed right after manual stop()", () => {
+    const { factory, controller, last } = setup();
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([{ transcript: "내게 능력 주시는 자 안에서", isFinal: true }]);
+    controller.stop();
+    expect(rec.stopCalls).toBe(1);
+    expect(last().status).toBe("stopped");
+    // rec.stop() 직후 브라우저가 버퍼에 남은 마지막 구절을 flush
+    rec.emitResults(
+      [
+        { transcript: "내게 능력 주시는 자 안에서", isFinal: true },
+        { transcript: "내가 모든 것을 할 수 있느니라", isFinal: true },
+      ],
+      1,
+    );
+    rec.emitEnd();
+    expect(last().status).toBe("stopped");
+    expect(last().transcript).toBe("내게 능력 주시는 자 안에서 내가 모든 것을 할 수 있느니라");
   });
 
   it("reset clears the transcript", () => {

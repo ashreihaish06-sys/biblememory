@@ -38,6 +38,8 @@ export interface LongSttOptions {
   watchdogMs?: number;
   /** 결과 없이 끝난 세션이 연속 이 횟수를 넘으면 중단 (무한 재시작 방지) */
   maxEmptyRestarts?: number;
+  /** 수동 stop() 후 브라우저 마지막 결과 flush 대기 시간 */
+  stopFlushMs?: number;
   onUpdate?: (snapshot: SttSnapshot) => void;
   onLog?: (entry: SttLogEntry) => void;
   now?: () => number;
@@ -47,9 +49,27 @@ const FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-captu
 
 interface Session {
   rec: RecognitionLike;
-  finals: string[];
-  interim: string;
+  /** 슬롯별 마지막 비어있지 않은 텍스트 (Android가 빈 final을 보내도 기존 발화를 보존) */
+  slotText: string[];
+  slotFinal: boolean[];
   hadResult: boolean;
+  /** 사용자 stop() 후 마지막 flush 이벤트를 기다리는 중인지 */
+  closing: boolean;
+}
+
+function summarizeSession(s: Session): { sessionFinal: string; sessionInterim: string; sessionAll: string } {
+  const finals: string[] = [];
+  const interims: string[] = [];
+  for (let i = 0; i < s.slotText.length; i++) {
+    const t = s.slotText[i];
+    if (!t) continue;
+    if (s.slotFinal[i] || s.closing) finals.push(t);
+    else interims.push(t);
+  }
+  const sessionFinal = foldSessionResults(finals);
+  const sessionInterim = interims.join(" ").replace(/\s+/g, " ").trim();
+  const sessionAll = mergeTranscripts(sessionFinal, sessionInterim, { allowRewrite: true });
+  return { sessionFinal, sessionInterim, sessionAll };
 }
 
 /**
@@ -67,6 +87,7 @@ export class LongSttController {
   private readonly restartDelayMs: number;
   private readonly watchdogMs: number;
   private readonly maxEmptyRestarts: number;
+  private readonly stopFlushMs: number;
   private readonly onUpdate?: (s: SttSnapshot) => void;
   private readonly onLog?: (e: SttLogEntry) => void;
   private readonly now: () => number;
@@ -81,6 +102,7 @@ export class LongSttController {
   private manualStop = false;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(opts: LongSttOptions) {
     this.factory = opts.factory;
@@ -89,6 +111,7 @@ export class LongSttController {
     this.restartDelayMs = opts.restartDelayMs ?? 120;
     this.watchdogMs = opts.watchdogMs ?? 12_000;
     this.maxEmptyRestarts = opts.maxEmptyRestarts ?? 10;
+    this.stopFlushMs = opts.stopFlushMs ?? 600;
     this.onUpdate = opts.onUpdate;
     this.onLog = opts.onLog;
     this.now = opts.now ?? (() => Date.now());
@@ -96,15 +119,14 @@ export class LongSttController {
 
   getSnapshot(): SttSnapshot {
     const s = this.session;
-    const sessionFinal = s ? foldSessionResults(s.finals.filter(Boolean)) : "";
-    const finalText = mergeTranscripts(this.committed, sessionFinal);
-    const interimText = s ? s.interim : "";
-    const sessionAll = mergeTranscripts(sessionFinal, interimText, { allowRewrite: true });
+    const { sessionFinal, sessionInterim, sessionAll } = s
+      ? summarizeSession(s)
+      : { sessionFinal: "", sessionInterim: "", sessionAll: "" };
     return {
       status: this.status,
       transcript: mergeTranscripts(this.committed, sessionAll),
-      finalText,
-      interimText,
+      finalText: mergeTranscripts(this.committed, sessionFinal),
+      interimText: sessionInterim,
       restarts: this.restarts,
       error: this.error,
       startedAt: this.startedAt,
@@ -118,6 +140,7 @@ export class LongSttController {
   start(): void {
     if (this.isActive) return;
     this.clearTimers();
+    this.closeSession("abort");
     this.committed = "";
     this.restarts = 0;
     this.emptyStreak = 0;
@@ -130,13 +153,36 @@ export class LongSttController {
     this.openSession();
   }
 
-  /** 사용자 중지: 재시작 루프를 끝내고 지금까지의 텍스트(임시 포함)를 확정한다. */
+  /**
+   * 사용자 중지: 재시작 루프를 끝내고 지금까지의 텍스트(임시 포함)를 즉시 확정한다.
+   * 동시에 rec.stop()으로 브라우저 버퍼에 남은 마지막 발화까지 안전하게 회수한다.
+   */
   stop(): void {
     if (!this.isActive) return;
     this.manualStop = true;
     this.clearTimers();
-    this.closeSession("abort");
     this.status = "stopped";
+    const s = this.session;
+    if (s) {
+      s.closing = true;
+      for (let i = 0; i < s.slotText.length; i++) {
+        if (s.slotText[i]) s.slotFinal[i] = true;
+      }
+      try {
+        s.rec.stop();
+      } catch {
+        this.closeSession("abort");
+      }
+      if (this.session === s) {
+        this.stopFlushTimer = setTimeout(() => {
+          this.stopFlushTimer = null;
+          if (this.session === s) {
+            this.closeSession("abort");
+            this.emit();
+          }
+        }, this.stopFlushMs);
+      }
+    }
     this.log("stop");
     this.emit();
   }
@@ -168,7 +214,7 @@ export class LongSttController {
     rec.continuous = this.mode === "continuous";
     rec.interimResults = true;
     rec.maxAlternatives = 1;
-    const s: Session = { rec, finals: [], interim: "", hadResult: false };
+    const s: Session = { rec, slotText: [], slotFinal: [], hadResult: false, closing: false };
     this.session = s;
 
     rec.onstart = () => this.handleStart(s);
@@ -187,7 +233,7 @@ export class LongSttController {
       if (this.manualStop) return;
       this.emptyStreak++;
       if (this.emptyStreak > this.maxEmptyRestarts) {
-        this.fail("restart-loop");
+        this.finishOnSilenceOrFail();
         return;
       }
       this.scheduleRestart();
@@ -195,7 +241,7 @@ export class LongSttController {
   }
 
   private handleStart(s: Session): void {
-    if (this.session !== s) return;
+    if (this.session !== s || s.closing) return;
     this.status = "listening";
     this.log("onstart");
     this.armWatchdog(s);
@@ -204,17 +250,22 @@ export class LongSttController {
 
   private handleResult(s: Session, ev: RecognitionEventLike): void {
     if (this.session !== s) return;
-    const interimParts: string[] = [];
-    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+    // Android Chrome은 앞선 슬롯을 조용히 isFinal=true로 바꾸거나 침묵 시 빈 final("")을 보낸다.
+    // 항상 0번부터 전체 슬롯을 스캔하고, 비어있지 않은 텍스트만 덮어써서 발화 손실을 원천 차단한다.
+    for (let i = 0; i < ev.results.length; i++) {
       const r = ev.results[i];
-      const t = (r && r.length > 0 ? r[0].transcript : "") ?? "";
-      if (r.isFinal) s.finals[i] = t;
-      else if (t.trim()) interimParts.push(t);
+      const t = ((r && r.length > 0 ? r[0].transcript : "") ?? "").replace(/\s+/g, " ").trim();
+      if (t) s.slotText[i] = t;
+      if (r.isFinal || s.closing) s.slotFinal[i] = true;
     }
-    s.interim = interimParts.join(" ").replace(/\s+/g, " ").trim();
-    if (s.interim || s.finals.some((f) => f && f.trim())) {
+    if (s.slotText.some(Boolean)) {
       s.hadResult = true;
       this.emptyStreak = 0;
+    }
+    if (s.closing) {
+      this.log("onresult-flush", this.getSnapshot().transcript.slice(-40));
+      this.emit();
+      return;
     }
     if (this.status !== "listening") this.status = "listening";
     this.armWatchdog(s);
@@ -225,6 +276,7 @@ export class LongSttController {
   private handleError(s: Session, ev: RecognitionErrorEventLike): void {
     if (this.session !== s) return;
     this.log("onerror", ev.error);
+    if (s.closing) return;
     if (FATAL_ERRORS.has(ev.error)) {
       this.closeSession("abort");
       this.fail(ev.error);
@@ -235,12 +287,16 @@ export class LongSttController {
   private handleEnd(s: Session): void {
     if (this.session !== s) return;
     this.log("onend");
+    const wasClosing = s.closing;
     this.closeSession("none");
-    if (this.manualStop) return;
+    if (wasClosing || this.manualStop) {
+      this.emit();
+      return;
+    }
     if (!s.hadResult) {
       this.emptyStreak++;
       if (this.emptyStreak > this.maxEmptyRestarts) {
-        this.fail("restart-loop");
+        this.finishOnSilenceOrFail();
         return;
       }
     }
@@ -262,7 +318,7 @@ export class LongSttController {
     if (this.watchdogTimer) clearTimeout(this.watchdogTimer);
     this.watchdogTimer = setTimeout(() => {
       this.watchdogTimer = null;
-      if (this.session !== s || this.manualStop) return;
+      if (this.session !== s || this.manualStop || s.closing) return;
       this.log("watchdog", "no events, forcing restart");
       this.closeSession("abort");
       this.scheduleRestart();
@@ -273,14 +329,17 @@ export class LongSttController {
   private closeSession(action: "abort" | "none"): void {
     const s = this.session;
     if (!s) return;
-    let text = foldSessionResults(s.finals.filter(Boolean));
-    if (s.interim) text = mergeTranscripts(text, s.interim, { allowRewrite: true });
-    this.committed = mergeTranscripts(this.committed, text);
+    const { sessionAll } = summarizeSession(s);
+    this.committed = mergeTranscripts(this.committed, sessionAll);
     this.detach(s);
     this.session = null;
     if (this.watchdogTimer) {
       clearTimeout(this.watchdogTimer);
       this.watchdogTimer = null;
+    }
+    if (this.stopFlushTimer) {
+      clearTimeout(this.stopFlushTimer);
+      this.stopFlushTimer = null;
     }
     if (action === "abort") {
       try {
@@ -298,6 +357,20 @@ export class LongSttController {
     s.rec.onend = null;
   }
 
+  /** 이미 인식된 발화가 있으면 오류가 아니라 정상 종료(채점 완료)로 처리한다. */
+  private finishOnSilenceOrFail(): void {
+    if (this.committed.trim().length > 0) {
+      this.manualStop = true;
+      this.clearTimers();
+      this.error = null;
+      this.status = "stopped";
+      this.log("auto-stop", "silence-after-speech");
+      this.emit();
+      return;
+    }
+    this.fail("restart-loop");
+  }
+
   private fail(code: string): void {
     this.manualStop = true;
     this.clearTimers();
@@ -310,8 +383,10 @@ export class LongSttController {
   private clearTimers(): void {
     if (this.restartTimer) clearTimeout(this.restartTimer);
     if (this.watchdogTimer) clearTimeout(this.watchdogTimer);
+    if (this.stopFlushTimer) clearTimeout(this.stopFlushTimer);
     this.restartTimer = null;
     this.watchdogTimer = null;
+    this.stopFlushTimer = null;
   }
 
   private log(type: string, detail?: string): void {

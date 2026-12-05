@@ -102,6 +102,15 @@ describe("gradeRecitation", () => {
     expect(r.passed).toBe(false);
   });
 
+  it("does not mark reachedEnd true when only the first half ending with a repeated phrase is spoken", () => {
+    const v = byRef("마가복음 11:23-24");
+    const firstHalf =
+      "내가 진실로 너희에게 이르노니 누구든지 이 산더러 들리어 바다에 던져지라 하며 그 말하는 것이 이루어질 줄 믿고 마음에 의심하지 아니하면 그대로 되리라";
+    const r = gradeRecitation(v.text, firstHalf);
+    expect(r.reachedEnd).toBe(false);
+    expect(r.passed).toBe(false);
+  });
+
   it("marks per-word status as correct, similar and missing", () => {
     const ref = "내 영혼아 여호와를 송축하며";
     const r = gradeRecitation(ref, "내 영혼아 송축하며", { useConfusionDict: false });
