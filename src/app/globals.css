@@ -2,11 +2,39 @@
 
 :root {
   --font-ko: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --bm-canvas: #faf8f4;
+  --bm-surface: #ffffff;
+  --bm-subtle: #f2efe9;
+  --bm-border: #e7e2d8;
+  --bm-ink: #1c1917;
+  --bm-muted: #57534e;
+  --bm-primary: #1e4d3b;
+  --bm-primary-soft: #e8f4ee;
+  --bm-accent: #059669;
 }
 
 html,
 body {
   font-family: var(--font-ko);
+  background-color: var(--bm-canvas);
+  color: var(--bm-ink);
   -webkit-tap-highlight-color: transparent;
   word-break: keep-all;
+}
+
+@keyframes bm-wave {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-bm-wave {
+  animation: bm-wave 1.1s ease-in-out infinite;
+  transform-origin: center;
 }
