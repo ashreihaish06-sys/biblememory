@@ -131,6 +131,13 @@ describe("gradeRecitation", () => {
     const r = gradeRecitation("하나님이 세상을", "");
     expect(r.score).toBe(0);
     expect(r.passed).toBe(false);
+    expect(r.verdictLabel).toBe("한 번 더");
+  });
+
+  it("returns verdictLabel 통과 on pass and 한 번 더 when below threshold", () => {
+    const v = byRef("요한삼서 1:2");
+    expect(gradeRecitation(v.text, v.text).verdictLabel).toBe("통과");
+    expect(gradeRecitation(v.text, "사랑하는 자여 네 영혼이").verdictLabel).toBe("한 번 더");
   });
 });
 

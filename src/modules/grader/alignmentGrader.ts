@@ -3,7 +3,10 @@ import { phoneticCharKey } from "./phoneticNormalizer";
 import { applyConfusionDict } from "./bibleConfusionDict";
 
 export const PASS_THRESHOLD = 0.88;
+export const VERDICT_PASS = "통과" as const;
+export const VERDICT_RETRY = "한 번 더" as const;
 
+export type VerdictLabel = typeof VERDICT_PASS | typeof VERDICT_RETRY;
 export type CharStatus = "correct" | "similar" | "wrong" | "missing";
 export type WordStatus = CharStatus;
 
@@ -13,9 +16,11 @@ export interface WordResult {
 }
 
 export interface GradeResult {
-  /** 0~1 본문 일치도 */
+  /** 0~1 내부 본문 일치도 (화면에는 퍼센트 대신 verdictLabel만 표시) */
   score: number;
   passed: boolean;
+  /** 화면 표시용 판정 문구: "통과" | "한 번 더" */
+  verdictLabel: VerdictLabel;
   /** 구절 마지막 부분까지 말했는지 */
   reachedEnd: boolean;
   /** 0~1 본문 중 어디까지 말했는지 */
@@ -167,9 +172,12 @@ export function gradeRecitation(reference: string, hypothesis: string, opts: Gra
   const tail = words.slice(-Math.min(2, words.length));
   const reachedEnd = R > 0 && matchedRatio >= 0.65 && tail.some((w) => w.status === "correct" || w.status === "similar");
 
+  const passed = score >= threshold && reachedEnd;
+
   return {
     score: Math.round(score * 1000) / 1000,
-    passed: score >= threshold && reachedEnd,
+    passed,
+    verdictLabel: passed ? VERDICT_PASS : VERDICT_RETRY,
     reachedEnd,
     progress,
     words,

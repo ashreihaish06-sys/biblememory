@@ -8,7 +8,7 @@ import { detectPlatform, detectSpeechSupport, recommendedMode } from "@/modules/
 import type { PlatformInfo, SpeechSupport } from "@/modules/stt/platform";
 import type { SttLogEntry } from "@/modules/stt/controller";
 import type { SttMode, SttStatus } from "@/modules/stt/types";
-import { gradeRecitation, PassStabilizer, PASS_THRESHOLD, type GradeResult, type WordStatus } from "@/modules/grader";
+import { gradeRecitation, PassStabilizer, type GradeResult, type WordStatus } from "@/modules/grader";
 
 const STATUS_LABEL: Record<SttStatus, string> = {
   idle: "대기",
@@ -121,7 +121,7 @@ export default function SttLab() {
         {
           t: snapshot.startedAt ? Date.now() - snapshot.startedAt : 0,
           type: reason,
-          detail: `${Math.round(g.score * 1000) / 10}%`,
+          detail: g.verdictLabel,
         },
       ]);
     },
@@ -211,7 +211,13 @@ export default function SttLab() {
     restarts: snapshot.restarts,
   };
 
-  const scorePct = Math.round(finalEval.grade.score * 1000) / 10;
+  const nextVerse = verses.find((v) => v.id === verse.id + 1);
+
+  const handleNextVerse = () => {
+    if (!nextVerse) return;
+    setVerseId(nextVerse.id);
+    handleReset();
+  };
 
   const copyReport = async () => {
     const report = {
@@ -252,7 +258,7 @@ export default function SttLab() {
       <header className="mb-4 flex items-baseline justify-between">
         <div className="flex items-baseline gap-2">
           <h1 className="text-xl font-bold">음성인식 실험실</h1>
-          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">v0.3</span>
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">v0.4</span>
         </div>
         <Link href="/" className="text-sm text-stone-500 underline">
           처음으로
@@ -361,7 +367,6 @@ export default function SttLab() {
                     style={{ width: `${Math.round(liveGrade.progress * 100)}%` }}
                   />
                 </div>
-                <p className="mt-1.5 text-xs text-stone-500">암송 진행률 {Math.round(liveGrade.progress * 100)}%</p>
               </div>
             </>
           )}
@@ -370,42 +375,34 @@ export default function SttLab() {
 
       {stage === "result" && (
         <>
-          {/* 최종 점수 고정 카드 (다시 시작 / 초기화 전까지 절대 사라지지 않음) */}
+          {/* 최종 판정 고정 카드 ([다음으로] 또는 [다시 암송] 전까지 그대로 머무름) */}
           <section
             className={`mb-4 rounded-2xl border-2 p-5 shadow-sm ${
               finalEval.grade.passed ? "border-emerald-500 bg-emerald-50/50" : "border-amber-400 bg-white"
             }`}
           >
             <div className="mb-2 flex items-center justify-between text-sm">
-              <span className="font-semibold text-stone-600">{verse.reference} 채점 결과</span>
+              <span className="font-semibold text-stone-600">{verse.reference} 암송 판정</span>
               <span className="text-xs text-stone-500">
                 {finalEval.elapsedSec.toFixed(1)}초 · 재연결 {finalEval.restarts}회
               </span>
             </div>
-            <div className="flex items-baseline justify-between">
-              <div>
-                <span
-                  className={`text-5xl font-extrabold tracking-tight ${
-                    finalEval.grade.passed ? "text-emerald-700" : "text-stone-900"
-                  }`}
-                >
-                  {scorePct}%
-                </span>
-                <span className="ml-2 text-sm text-stone-500">/ 통과 기준 {PASS_THRESHOLD * 100}%</span>
-              </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`text-4xl font-extrabold tracking-tight ${
+                  finalEval.grade.passed ? "text-emerald-700" : "text-amber-700"
+                }`}
+              >
+                {finalEval.grade.verdictLabel}
+              </span>
               <span
                 className={`rounded-full px-3.5 py-1.5 text-sm font-bold ${
                   finalEval.grade.passed ? "bg-emerald-600 text-white" : "bg-amber-100 text-amber-900"
                 }`}
               >
-                {finalEval.grade.passed ? "암송 통과!" : "재도전 필요"}
+                {finalEval.grade.verdictLabel}
               </span>
             </div>
-            {finalEval.grade.passed && (
-              <p className="mt-3 text-sm font-medium text-emerald-800">
-                기준(88%)을 통과했습니다! (본편 UI에서는 1.5초 후 다음 구절로 자동 이동합니다)
-              </p>
-            )}
             {snapshot.error && !finalEval.transcript && (
               <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">
                 {ERROR_HELP[snapshot.error] ?? `오류: ${snapshot.error}`}
@@ -464,32 +461,52 @@ export default function SttLab() {
         </ol>
       </section>
 
-      {/* 하단 고정 버튼 (한 손 조작) */}
+      {/* 하단 고정 버튼 (한 손 조작 · [다음으로] 누르기 전까지 그대로 머무름) */}
       <div className="fixed inset-x-0 bottom-0 border-t border-stone-200 bg-white/95 p-4 backdrop-blur">
         <div className="mx-auto flex max-w-xl gap-3">
-          {active ? (
-            <button
-              onClick={handleStop}
-              className="flex-1 rounded-2xl bg-red-600 py-4 text-lg font-bold text-white active:scale-[0.98]"
-            >
-              중지 및 채점
-            </button>
-          ) : (
+          {stage === "recording" && (
+            <>
+              <button
+                onClick={handleStop}
+                className="flex-1 rounded-2xl bg-red-600 py-4 text-lg font-bold text-white active:scale-[0.98]"
+              >
+                중지 및 채점
+              </button>
+              <button
+                onClick={handleReset}
+                className="rounded-2xl bg-stone-100 px-5 py-4 font-semibold text-stone-700 active:scale-[0.98]"
+              >
+                초기화
+              </button>
+            </>
+          )}
+          {stage === "ready" && (
             <button
               onClick={handleStart}
               disabled={!supported}
               className="flex-1 rounded-2xl bg-stone-900 py-4 text-lg font-bold text-white active:scale-[0.98] disabled:opacity-40"
             >
-              {stage === "ready" ? "암송 시작" : "다시 암송 시작"}
+              암송 시작
             </button>
           )}
-          {stage !== "ready" && (
-            <button
-              onClick={handleReset}
-              className="rounded-2xl bg-stone-100 px-5 py-4 font-semibold text-stone-700 active:scale-[0.98]"
-            >
-              초기화
-            </button>
+          {stage === "result" && (
+            <>
+              <button
+                onClick={handleStart}
+                disabled={!supported}
+                className="flex-1 rounded-2xl bg-stone-100 py-4 text-lg font-bold text-stone-800 active:scale-[0.98] disabled:opacity-40"
+              >
+                다시 암송
+              </button>
+              {nextVerse && (
+                <button
+                  onClick={handleNextVerse}
+                  className="flex-1 rounded-2xl bg-stone-900 py-4 text-lg font-bold text-white active:scale-[0.98]"
+                >
+                  다음으로
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
