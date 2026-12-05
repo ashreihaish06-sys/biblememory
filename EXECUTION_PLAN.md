@@ -202,8 +202,68 @@ biblememory/
 
 ## 9. 개발·배포 시 핵심 주의사항 체크리스트
 
-- [ ] **HTTPS 환경 검증 원칙**: 마이크 API는 `localhost` 또는 `HTTPS`에서만 동작하므로 로컬 IP(`192.168.x.x`) 테스트에 시간 낭비하지 않고 Phase 1부터 Vercel HTTPS URL로 실기기 테스트한다.
-- [ ] **인앱 브라우저 대응**: 카톡/네이버 등 인앱 브라우저 접속 시 Web Speech API 미작동 문제를 즉시 안내한다.
+- [x] **HTTPS 환경 검증 원칙**: 마이크 API는 `localhost` 또는 `HTTPS`에서만 동작하므로 로컬 IP(`192.168.x.x`) 테스트에 시간 낭비하지 않고 Phase 1부터 Vercel HTTPS URL로 실기기 테스트한다.
+- [x] **인앱 브라우저 대응**: 카톡/네이버 등 인앱 브라우저 접속 시 Web Speech API 미작동 문제를 즉시 안내한다.
 - [ ] **효과음·전환 전 STT 선종료**: 통과 시 오디오 충돌을 막기 위해 반드시 STT 세션을 먼저 종료한 뒤 통과 피드백과 1.5초 타이머를 실행한다.
-- [ ] **WakeLock 누수 방지**: 컴포넌트 언마운트, 탭 백그라운드 전환(`visibilitychange`), 암송 중지 시 WakeLock을 깔끔히 해제하고 재진입 시 안전하게 재획득한다.
-- [ ] **정적 번들링**: `data/조용기목사_성경암송_50구절.txt`는 빌드 시 검증된 데이터로 번들링하여 Vercel 서버리스 환경에서 파일 시스템 경로 오류가 나지 않게 한다.
+- [x] **WakeLock 누수 방지**: 컴포넌트 언마운트, 탭 백그라운드 전환(`visibilitychange`), 암송 중지 시 WakeLock을 깔끔히 해제하고 재진입 시 안전하게 재획득한다.
+- [x] **정적 번들링**: `data/조용기목사_성경암송_50구절.txt`는 빌드 시 검증된 데이터로 번들링하여 Vercel 서버리스 환경에서 파일 시스템 경로 오류가 나지 않게 한다.
+
+---
+
+## 10. [인수인계] 1단계(기능 모듈) 완료 현황 및 2단계(본편 UI) 연결 명세
+
+> **안전 복구 지점**: Git 태그 **`v0.3`** (커밋 `ef2e8ed`) — Android Chrome 실기기에서 성경 본문 표시 → [암송 시작] 본문 숨김 및 실시간 텍스트 인식 → 종료 후 점수·인식 텍스트 영구 고정 검증 완료.
+
+### 10.1 수정 금지 보호 대상 (1단계 검증 완료 파일)
+2단계(본편 UI) 작업 시 아래 핵심 모듈과 실험실, 기존 유닛 테스트(61개)는 임의로 변경하거나 깨뜨리지 않는다:
+- `src/modules/bible/*` (`parser.ts`, `verses.json`, `index.ts`)
+- `src/modules/stt/*` (`controller.ts`, `transcriptMerger.ts`, `platform.ts`, `wakeLock.ts`, `useLongKoreanStt.ts`, `adapters/*`)
+- `src/modules/grader/*` (`hangulJamo.ts`, `phoneticNormalizer.ts`, `bibleConfusionDict.ts`, `passStabilizer.ts`, `alignmentGrader.ts`, `index.ts`)
+- `src/app/stt-lab/*` (`SttLab.tsx`, `page.tsx` — 진단용으로 그대로 유지)
+- `tests/unit/*` (5개 파일, 61개 테스트 전체 통과 유지)
+
+### 10.2 2단계 UI에서 그대로 import할 모듈·함수·타입 명세
+
+1. **성경 구절 데이터 (`@/modules/bible`)**
+   - `verses: readonly Verse[]` (총 50구절, `id: 1..50`)
+   - `getVerseById(id: number): Verse | undefined`
+   - `Verse` 구조: `{ id: number; reference: string; book: string; chapter: number; verseRange: string; text: string }`
+2. **긴 문장 한국어 STT 훅 & 플랫폼 감지 (`@/modules/stt/useLongKoreanStt`, `@/modules/stt/platform`)**
+   - `useLongKoreanStt({ mode, factory?, onLog? })` → 반환값 `{ snapshot, supported, start, stop, reset }`
+     - `snapshot: SttSnapshot`:
+       - `status: "idle" | "starting" | "listening" | "restarting" | "stopped" | "error"`
+       - `transcript: string` (전체 누적 + 임시 합본)
+       - `finalText: string` (확정된 누적 텍스트)
+       - `interimText: string` (현재 말하는 중인 임시 텍스트)
+       - `restarts: number`, `error: string | null`, `startedAt: number | null`
+   - `detectPlatform(navigator.userAgent)` → `{ isAndroid, isIOS, isChrome, isSamsung, isInApp, inAppName }`
+   - `detectSpeechSupport()` → `{ speechSupported, secureContext, wakeLockSupported }`
+   - `recommendedMode(platform)` → `"continuous" | "restart"` (Android 기본값 `"continuous"`)
+3. **88% 암송 채점기 (`@/modules/grader`)**
+   - `PASS_THRESHOLD` (`0.88`)
+   - `gradeRecitation(referenceText: string, hypothesisText: string): GradeResult`
+     - `GradeResult`: `{ score: number; passed: boolean; reachedEnd: boolean; progress: number; words: WordResult[]; normalizedHypothesis: string }`
+     - `WordResult`: `{ text: string; status: "correct" | "similar" | "wrong" | "missing" }`
+   - `PassStabilizer` (`new PassStabilizer(600)` — `update(passing, now, { final })`)
+
+### 10.3 실기기(`v0.3`)에서 검증된 필수 UI 동작 규칙 (`src/app/stt-lab/SttLab.tsx` 패턴 승계)
+1. **체크박스 일절 사용 금지**: 본문 보기 토글 등 체크박스를 두지 않는다. 구절 진입·선택 시 자동으로 성경 본문이 바로 표시되어야 한다.
+2. **단일 카드 전환**:
+   - **준비 상태(`ready`)**: 구절 제목(`verse.reference`)과 성경 본문(`verse.text`)을 크고 가독성 높게 표시.
+   - **암송 상태(`recording`)**: **[암송]** 버튼 터치 즉시 본문이 사라지고, **바로 그 본문이 있던 같은 카드 자리**에 실시간 음성인식 텍스트(`finalText` + `interimText`)와 진행률 바, 마이크 상태를 표시한다.
+3. **텍스트·점수 영구 보존 패턴 (`bestTranscriptRef` + `lockedResult`)**:
+   - `SttLab.tsx`와 동일하게 `bestTranscriptRef`와 `lockedResult` 상태를 사용해 멈춤(`stop()`)이나 암송 완료 시 **최종 점수(%)와 내가 말한 텍스트, 원문 정오 비교**가 지워지지 않고 유지되도록 구현한다.
+4. **실제 암송 앱(2단계)의 통과 및 자동 전환 동작**:
+   - **88% 이상 통과(`passed === true`) 확정 시**:
+     1. 즉시 `stop()` 호출 및 `progressStore`에 해당 구절 완료·최고 점수 기록
+     2. 통과 축하 카드 + 최종 점수(%) + **1.5초 카운트다운 진행 바** 표시
+     3. **1.5초 후 자동으로 다음 구절(`id + 1`)의 준비 상태(본문 표시)로 전환** (단, 카운트다운 중 [머무르기] 또는 [다시 암송] 터치 시 자동 전환 취소; 50번 마지막 구절 통과 시 완주 축하 표시)
+   - **88% 미만으로 멈추거나 끝까지 말한 뒤 종료된 경우**:
+     - 자동 이동하지 않고 **최종 점수(%) + 내가 말한 음성인식 결과 + 원문 정오표(일치/발음유사/누락)**를 고정 표시하며, 하단에 **[다시 암송]** / **[다음 구절]** 버튼을 제공한다.
+
+### 10.4 2단계에서 새로 구현할 대상 파일
+- `src/modules/storage/progressStore.ts` (+ 유닛 테스트): `localStorage` 기반 현재 구절 ID, 완료 구절 목록, 구절별 최고 점수 저장/불러오기 (SSR 안전 처리)
+- `src/app/page.tsx` & 관련 컴포넌트: 모바일 퍼스트 실제 성경 암송 메인 화면 (한 손 조작 하단 대형 버튼, 이전/다음 구절 이동, 상단 전체 진행률 및 `/verses` 링크, 인앱 브라우저 안내)
+- `src/app/verses/page.tsx`: 50구절 전체 목록, 완료 배지·최고 점수 표시, 구절 터치 시 해당 구절 암송 화면으로 이동 (`/?v=ID` 등)
+- `src/app/manifest.ts` (및 아이콘): Android Chrome "홈 화면에 추가" PWA 매니페스트
+
