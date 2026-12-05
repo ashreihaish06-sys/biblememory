@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { verses } from "@/modules/bible";
+import { VERDICT_PASS } from "@/modules/grader";
 import {
   createDefaultProgress,
   loadProgress,
@@ -24,7 +25,7 @@ export default function VersesList() {
   const completedSet = useMemo(() => new Set(progress.completedIds), [progress.completedIds]);
   const completedCount = progress.completedIds.length;
   const todoCount = verses.length - completedCount;
-  const pct = Math.round((completedCount / verses.length) * 100);
+  const barWidth = Math.round((completedCount / verses.length) * 100);
 
   const filteredVerses = useMemo(() => {
     if (filter === "done") return verses.filter((v) => completedSet.has(v.id));
@@ -34,7 +35,7 @@ export default function VersesList() {
 
   const handleResetAll = () => {
     if (typeof window === "undefined") return;
-    const ok = window.confirm("저장된 암송 완료 기록과 최고 점수를 모두 초기화할까요?");
+    const ok = window.confirm("저장된 암송 완료 기록을 모두 초기화할까요?");
     if (!ok) return;
     setProgress(resetProgress());
   };
@@ -56,17 +57,14 @@ export default function VersesList() {
       <main className="flex-1 px-5 pb-12 pt-1">
         {/* 전체 진도 요약 카드 */}
         <section className="mb-4 rounded-3xl bg-[#1E4D3B] p-5 text-white shadow-[0_6px_24px_rgba(30,77,59,0.18)]">
-          <div className="flex items-center justify-between text-[13px]">
-            <span className="font-medium text-[#E8F4EE]">전체 암송 진도</span>
-            <span className="font-bold">{pct}%</span>
-          </div>
+          <p className="text-[13px] font-medium text-[#E8F4EE]">전체 암송 진도</p>
           <p className="mt-1.5 text-2xl font-bold tracking-tight">
             {completedCount} / {verses.length} 구절 완료
           </p>
           <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-white/25">
             <div
               className="h-full rounded-full bg-white transition-all duration-300"
-              style={{ width: `${pct}%` }}
+              style={{ width: `${barWidth}%` }}
             />
           </div>
         </section>
@@ -110,7 +108,6 @@ export default function VersesList() {
             {filteredVerses.map((v) => {
               const done = completedSet.has(v.id);
               const isCurrent = progress.currentVerseId === v.id;
-              const best = progress.bestScores[v.id];
 
               return (
                 <li key={v.id}>
@@ -148,14 +145,10 @@ export default function VersesList() {
                       <p className="mt-0.5 line-clamp-1 text-xs text-[#57534E]">{v.text}</p>
                     </div>
 
-                    {/* 최고 점수 또는 화살표 */}
-                    {best !== undefined ? (
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ${
-                          done ? "bg-[#E8F4EE] text-[#1E4D3B]" : "bg-[#FEF3C7] text-[#B45309]"
-                        }`}
-                      >
-                        {best}%
+                    {/* 완료(통과) 배지 또는 화살표 */}
+                    {done ? (
+                      <span className="shrink-0 rounded-full bg-[#E8F4EE] px-2.5 py-1 text-xs font-bold text-[#1E4D3B]">
+                        {VERDICT_PASS}
                       </span>
                     ) : (
                       <ChevronRightIcon className="h-4 w-4 shrink-0 text-[#A8A29E]" />

@@ -2,7 +2,6 @@
 
 import type { Verse } from "@/modules/bible";
 import type { GradeResult, WordStatus } from "@/modules/grader";
-import { PASS_THRESHOLD } from "@/modules/grader";
 import type { SttStatus } from "@/modules/stt/types";
 import { CheckIcon } from "./Icons";
 
@@ -61,7 +60,7 @@ export function ReadyOrRecordingCard({
   progressRatio,
   restarts,
 }: ReadyOrRecordingCardProps) {
-  const pct = Math.min(100, Math.max(0, Math.round(progressRatio * 100)));
+  const barWidth = Math.min(100, Math.max(0, Math.round(progressRatio * 100)));
 
   return (
     <section
@@ -123,15 +122,11 @@ export function ReadyOrRecordingCard({
             </div>
           </div>
 
-          <div className="mt-5">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="font-medium text-[#57534E]">암송 진행률</span>
-              <span className="font-bold text-[#059669]">{pct}%</span>
-            </div>
+          <div className="mt-5" aria-label="암송 진행 막대">
             <div className="h-2 overflow-hidden rounded-full bg-[#F2EFE9]">
               <div
                 className="h-full rounded-full bg-[#059669] transition-all duration-200"
-                style={{ width: `${pct}%` }}
+                style={{ width: `${barWidth}%` }}
               />
             </div>
           </div>
@@ -145,9 +140,6 @@ interface PassedResultViewProps {
   verse: Verse;
   nextVerse: Verse | undefined;
   evaluation: LockedEvaluation;
-  countdownActive: boolean;
-  countdownRemainingMs: number;
-  autoAdvanceMs: number;
   completedCount: number;
   totalVerses: number;
 }
@@ -156,15 +148,9 @@ export function PassedResultView({
   verse,
   nextVerse,
   evaluation,
-  countdownActive,
-  countdownRemainingMs,
-  autoAdvanceMs,
   completedCount,
   totalVerses,
 }: PassedResultViewProps) {
-  const scorePct = Math.round(evaluation.grade.score * 1000) / 10;
-  const elapsedRatio = Math.min(1, Math.max(0, 1 - countdownRemainingMs / autoAdvanceMs));
-  const secondsLeft = Math.max(0, countdownRemainingMs / 1000).toFixed(1);
   const isAllDone = completedCount >= totalVerses;
 
   return (
@@ -173,34 +159,19 @@ export function PassedResultView({
         data-testid="pass-card"
         className="rounded-3xl border-2 border-[#059669] bg-white px-6 pb-6 pt-7 text-center shadow-[0_4px_20px_rgba(28,25,23,0.06)]"
       >
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#E8F4EE] text-[#059669]">
+        <div className="mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-full bg-[#E8F4EE] text-[#059669]">
           <CheckIcon className="h-7 w-7" />
         </div>
 
         <p className="text-sm font-bold text-[#1E4D3B]">{verse.reference}</p>
-        <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#1C1917]">암송 통과!</h2>
-
-        <div className="mt-3 flex items-baseline justify-center gap-1.5">
-          <span className="text-5xl font-extrabold tracking-tight text-[#059669]">{scorePct}%</span>
-          <span className="text-sm font-medium text-[#57534E]">/ 기준 {PASS_THRESHOLD * 100}%</span>
-        </div>
+        <h2 data-testid="verdict-label" className="mt-2 text-4xl font-extrabold tracking-tight text-[#059669]">
+          {evaluation.grade.verdictLabel}
+        </h2>
 
         {nextVerse ? (
-          countdownActive ? (
-            <div className="mt-5 rounded-2xl bg-[#E8F4EE] px-4 py-3.5">
-              <p className="text-[13px] font-bold text-[#1E4D3B]">
-                {secondsLeft}초 후 다음 구절({nextVerse.reference})로 이동합니다
-              </p>
-              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white">
-                <div
-                  className="h-full rounded-full bg-[#059669] transition-[width] duration-75 ease-linear"
-                  style={{ width: `${Math.round(elapsedRatio * 100)}%` }}
-                />
-              </div>
-            </div>
-          ) : (
-            <p className="mt-4 text-sm font-medium text-[#57534E]">자동 이동을 멈췄습니다. 원문을 확인한 뒤 이동해 주세요.</p>
-          )
+          <p className="mt-4 text-sm font-medium text-[#57534E]">
+            원문을 확인한 뒤 아래 <span className="font-bold text-[#1C1917]">다음으로</span> 버튼을 눌러 이동해 주세요.
+          </p>
         ) : (
           <div className="mt-5 rounded-2xl bg-[#E8F4EE] px-4 py-4">
             <p className="text-sm font-bold text-[#1E4D3B]">
@@ -225,29 +196,25 @@ interface RetryResultViewProps {
 }
 
 export function RetryResultView({ verse, evaluation, errorCode }: RetryResultViewProps) {
-  const scorePct = Math.round(evaluation.grade.score * 1000) / 10;
-
   return (
     <div className="space-y-3.5">
       <section
         data-testid="retry-card"
-        className="rounded-3xl border-[1.5px] border-[#B45309]/70 bg-white p-5 shadow-[0_4px_20px_rgba(28,25,23,0.06)]"
+        className="rounded-3xl border-[1.5px] border-[#B45309]/70 bg-white px-6 pb-6 pt-6 text-center shadow-[0_4px_20px_rgba(28,25,23,0.06)]"
       >
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-[13px] font-bold text-[#57534E]">{verse.reference} 채점 결과</span>
-          <span className="rounded-full bg-[#FEF3C7] px-3 py-1 text-xs font-bold text-[#B45309]">재도전 필요</span>
+        <div className="flex items-center justify-between text-xs text-[#57534E]">
+          <span className="font-bold">{verse.reference}</span>
+          <span className="tabular-nums text-[#A8A29E]">{evaluation.elapsedSec.toFixed(1)}초</span>
         </div>
 
-        <div className="flex items-baseline justify-between gap-2">
-          <div className="flex items-baseline gap-2">
-            <span className="text-[42px] font-extrabold leading-none tracking-tight text-[#1C1917]">{scorePct}%</span>
-            <span className="text-sm font-medium text-[#57534E]">/ 통과 기준 {PASS_THRESHOLD * 100}%</span>
-          </div>
-          <span className="text-xs text-[#A8A29E]">{evaluation.elapsedSec.toFixed(1)}초</span>
-        </div>
+        <h2 data-testid="verdict-label" className="mt-3 text-4xl font-extrabold tracking-tight text-[#B45309]">
+          {evaluation.grade.verdictLabel}
+        </h2>
+
+        <p className="mt-2.5 text-sm text-[#57534E]">아래 원문 비교를 확인한 뒤 다시 암송해 보세요.</p>
 
         {errorCode && !evaluation.transcript && (
-          <p className="mt-3.5 rounded-2xl bg-[#FEE2E2]/80 p-3.5 text-sm leading-relaxed text-[#991B1B]">
+          <p className="mt-4 rounded-2xl bg-[#FEE2E2]/80 p-3.5 text-left text-sm leading-relaxed text-[#991B1B]">
             {ERROR_HELP[errorCode] ?? `음성인식 오류: ${errorCode}`}
           </p>
         )}
