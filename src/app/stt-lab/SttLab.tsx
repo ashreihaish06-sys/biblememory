@@ -56,7 +56,6 @@ interface LockedEvaluation {
 export default function SttLab() {
   const [verseId, setVerseId] = useState(longestVerses(1)[0].id);
   const [mode, setMode] = useState<SttMode>("continuous");
-  const [autoStop, setAutoStop] = useState(true);
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
   const [support, setSupport] = useState<SpeechSupport | null>(null);
   const [logs, setLogs] = useState<SttLogEntry[]>([]);
@@ -138,7 +137,7 @@ export default function SttLab() {
 
   // 1) 88% 이상 통과 조건 도달 시 0.6초 안정화 후 자동 종료 및 점수 고정
   useEffect(() => {
-    if (!active || !autoStop) return;
+    if (!active) return;
     const isFinal = snapshot.interimText === "";
     const finishPass = () => {
       stop();
@@ -154,17 +153,17 @@ export default function SttLab() {
       }, 650);
       return () => clearTimeout(t);
     }
-  }, [active, autoStop, liveGrade.passed, lockCurrentEvaluation, snapshot.interimText, stop]);
+  }, [active, liveGrade.passed, lockCurrentEvaluation, snapshot.interimText, stop]);
 
   // 2) 88% 미만이더라도 구절 끝부분(reachedEnd)까지 다 말하고 2초간 추가 발화가 없으면 자동 채점 완료 및 점수 고정
   useEffect(() => {
-    if (!active || !autoStop || !liveGrade.reachedEnd || liveGrade.passed) return;
+    if (!active || !liveGrade.reachedEnd || liveGrade.passed) return;
     const t = setTimeout(() => {
       stop();
       lockCurrentEvaluation("auto-finish-end");
     }, 2000);
     return () => clearTimeout(t);
-  }, [active, autoStop, effectiveTranscript, liveGrade.passed, liveGrade.reachedEnd, lockCurrentEvaluation, stop]);
+  }, [active, effectiveTranscript, liveGrade.passed, liveGrade.reachedEnd, lockCurrentEvaluation, stop]);
 
   // 3) 수동 중지, 침묵 자동 종료, 또는 stop() 직후 늦은 flush 도착 시 결과 고정/갱신
   useEffect(() => {
@@ -251,7 +250,10 @@ export default function SttLab() {
   return (
     <main className="mx-auto max-w-xl px-4 pb-40 pt-5">
       <header className="mb-4 flex items-baseline justify-between">
-        <h1 className="text-xl font-bold">음성인식 실험실</h1>
+        <div className="flex items-baseline gap-2">
+          <h1 className="text-xl font-bold">음성인식 실험실</h1>
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">v0.3</span>
+        </div>
         <Link href="/" className="text-sm text-stone-500 underline">
           처음으로
         </Link>
@@ -296,87 +298,73 @@ export default function SttLab() {
             ))}
           </select>
         </label>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <div className="flex flex-wrap gap-2">
-            {(["continuous", "restart"] as const).map((m) => (
-              <button
-                key={m}
-                disabled={active}
-                onClick={() => setMode(m)}
-                className={`rounded-full px-3 py-1.5 ${mode === m ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-700"} disabled:opacity-50`}
-              >
-                {m === "continuous" ? "연속 모드 (continuous)" : "재시작 모드 (single-shot)"}
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-1.5 text-stone-700">
-            <input
-              type="checkbox"
+        <div className="flex flex-wrap gap-2 text-sm">
+          {(["continuous", "restart"] as const).map((m) => (
+            <button
+              key={m}
               disabled={active}
-              checked={autoStop}
-              onChange={(e) => setAutoStop(e.target.checked)}
-            />
-            완료 시 자동 채점
-          </label>
+              onClick={() => setMode(m)}
+              className={`rounded-full px-3 py-1.5 ${mode === m ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-700"} disabled:opacity-50`}
+            >
+              {m === "continuous" ? "연속 모드 (continuous)" : "재시작 모드 (single-shot)"}
+            </button>
+          ))}
         </div>
       </section>
 
-      {/* ★ 핵심 메인 영역: 1) 대기=성경 본문 → 2) 암송중=본문 사라지고 실시간 음성 텍스트 → 3) 완료=점수 및 채점 결과 고정 */}
-      {stage === "ready" && (
-        <section className="mb-4 rounded-2xl bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-sm font-semibold text-stone-500">{verse.reference}</p>
-            <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-600">
-              준비 상태 · 본문 표시
-            </span>
-          </div>
-          <p className="text-xl leading-relaxed text-stone-900">{verse.text}</p>
-          <p className="mt-4 text-xs text-stone-400">
-            아래 [암송 시작]을 누르면 이 본문이 사라지고 실시간 음성인식 텍스트가 이 자리에 표시됩니다.
-          </p>
-        </section>
-      )}
-
-      {stage === "recording" && (
-        <section className="mb-4 rounded-2xl border-2 border-emerald-500/40 bg-white p-5 shadow-sm">
+      {/* ★ 단일 메인 카드: 준비(본문 표시) ↔ 암송중(본문 사라지고 그 자리에 인식 텍스트 표시) */}
+      {(stage === "ready" || stage === "recording") && (
+        <section
+          className={`mb-4 rounded-2xl bg-white p-5 shadow-sm ${
+            stage === "recording" ? "border-2 border-emerald-500/50" : ""
+          }`}
+        >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold text-stone-500">{verse.reference}</p>
-            <div className="flex items-center gap-2 text-xs">
-              <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold ${STATUS_COLOR[snapshot.status]}`}>
-                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-600" />
-                {STATUS_LABEL[snapshot.status]}
+            {stage === "ready" ? (
+              <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-600">
+                본문 보기
               </span>
-              <span className="text-stone-500">{elapsedLive.toFixed(1)}초</span>
-              {snapshot.restarts > 0 && <span className="text-stone-400">이어듣기 {snapshot.restarts}회</span>}
-            </div>
-          </div>
-
-          {/* 본문이 사라진 바로 그 자리에 실시간 음성 → 텍스트 인식 과정 표시 */}
-          <div className="min-h-36 rounded-xl bg-stone-50 p-4">
-            {finalPart || interimPart ? (
-              <p className="text-xl leading-relaxed text-stone-900">
-                <span>{finalPart}</span>
-                {interimPart && <span className="text-sky-700"> {interimPart}</span>}
-                <span className="ml-1 inline-block h-5 w-0.5 animate-pulse bg-emerald-600 align-middle" />
-              </p>
             ) : (
-              <p className="text-lg text-stone-400">
-                본문이 숨겨졌습니다. 지금 말씀을 암송하시면 인식되는 글자가 여기에 실시간으로 나타납니다...
-              </p>
+              <div className="flex items-center gap-2 text-xs">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold ${STATUS_COLOR[snapshot.status]}`}
+                >
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-600" />
+                  {STATUS_LABEL[snapshot.status]}
+                </span>
+                <span className="text-stone-500">{elapsedLive.toFixed(1)}초</span>
+                {snapshot.restarts > 0 && <span className="text-stone-400">이어듣기 {snapshot.restarts}회</span>}
+              </div>
             )}
           </div>
 
-          <div className="mt-4">
-            <div className="h-2 overflow-hidden rounded-full bg-stone-100">
-              <div
-                className="h-full bg-emerald-500 transition-all duration-200"
-                style={{ width: `${Math.round(liveGrade.progress * 100)}%` }}
-              />
-            </div>
-            <p className="mt-1.5 text-xs text-stone-500">
-              암송 진행률 {Math.round(liveGrade.progress * 100)}% · 다 암송하셨거나 멈추려면 아래 [중지 및 채점]을 누르세요
-            </p>
-          </div>
+          {stage === "ready" ? (
+            <p className="min-h-32 text-xl leading-relaxed text-stone-900">{verse.text}</p>
+          ) : (
+            <>
+              <div className="min-h-32 rounded-xl bg-stone-50 p-4">
+                {finalPart || interimPart ? (
+                  <p className="text-xl leading-relaxed text-stone-900">
+                    <span>{finalPart}</span>
+                    {interimPart && <span className="text-sky-700"> {interimPart}</span>}
+                    <span className="ml-1 inline-block h-5 w-0.5 animate-pulse bg-emerald-600 align-middle" />
+                  </p>
+                ) : (
+                  <p className="text-lg text-stone-400">듣고 있습니다. 말씀을 암송해 주세요...</p>
+                )}
+              </div>
+              <div className="mt-4">
+                <div className="h-2 overflow-hidden rounded-full bg-stone-100">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-200"
+                    style={{ width: `${Math.round(liveGrade.progress * 100)}%` }}
+                  />
+                </div>
+                <p className="mt-1.5 text-xs text-stone-500">암송 진행률 {Math.round(liveGrade.progress * 100)}%</p>
+              </div>
+            </>
+          )}
         </section>
       )}
 
@@ -500,7 +488,7 @@ export default function SttLab() {
               onClick={handleReset}
               className="rounded-2xl bg-stone-100 px-5 py-4 font-semibold text-stone-700 active:scale-[0.98]"
             >
-              본문 보기
+              초기화
             </button>
           )}
         </div>
