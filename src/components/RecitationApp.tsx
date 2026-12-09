@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { getVerseById, verses } from "@/modules/bible";
+import { verses } from "@/modules/bible";
 import { gradeRecitation, PassStabilizer, VERDICT_PASS } from "@/modules/grader";
 import {
   detectPlatform,
@@ -14,6 +14,12 @@ import {
 } from "@/modules/stt/platform";
 import type { SttMode } from "@/modules/stt/types";
 import { useLongKoreanStt } from "@/modules/stt/useLongKoreanStt";
+import {
+  findVerseInList,
+  loadCustomVerses,
+  mergeVerses,
+  type CustomVerse,
+} from "@/modules/storage/customVersesStore";
 import {
   createDefaultProgress,
   loadProgress,
@@ -41,7 +47,7 @@ import {
 function parseVerseParam(raw: string | null): number | null {
   if (!raw) return null;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1 || n > verses.length) return null;
+  if (!Number.isInteger(n) || n < 1) return null;
   return n;
 }
 
@@ -49,8 +55,11 @@ export default function RecitationApp() {
   const searchParams = useSearchParams();
   const urlVerseId = parseVerseParam(searchParams.get("v"));
 
+  const [customVerses, setCustomVerses] = useState<CustomVerse[]>([]);
   const [progress, setProgress] = useState<ProgressState>(createDefaultProgress);
-  const [verseId, setVerseId] = useState<number>(() => urlVerseId ?? 1);
+  const [verseId, setVerseId] = useState<number>(() =>
+    urlVerseId !== null && urlVerseId <= verses.length ? urlVerseId : 1,
+  );
   const [mode, setMode] = useState<SttMode>("continuous");
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
   const [support, setSupport] = useState<SpeechSupport | null>(null);
@@ -70,24 +79,40 @@ export default function RecitationApp() {
     setMode(recommendedMode(p));
   }, []);
 
-  // localStorage 진도 복원 (?v= 쿼리가 있으면 우선 적용)
+  // localStorage 사용자 추가 구절 및 진도 복원 (?v= 쿼리가 유효하면 우선 적용)
   useEffect(() => {
+    const loadedCustom = loadCustomVerses();
+    const merged = mergeVerses(loadedCustom);
+    setCustomVerses(loadedCustom);
+
     const loaded = loadProgress();
-    if (urlVerseId !== null) {
+    if (urlVerseId !== null && merged.some((v) => v.id === urlVerseId)) {
       const updated = setCurrentVerse(loaded, urlVerseId);
       setProgress(updated);
       setVerseId(urlVerseId);
     } else {
-      setProgress(loaded);
-      setVerseId(loaded.currentVerseId);
+      const validId = merged.some((v) => v.id === loaded.currentVerseId)
+        ? loaded.currentVerseId
+        : 1;
+      const updated = validId !== loaded.currentVerseId ? setCurrentVerse(loaded, validId) : loaded;
+      setProgress(updated);
+      setVerseId(validId);
     }
   }, [urlVerseId]);
 
   const { snapshot, supported, start, stop, reset } = useLongKoreanStt({ mode });
 
-  const verse = getVerseById(verseId) ?? verses[0];
-  const prevVerse = verse.id > 1 ? getVerseById(verse.id - 1) : undefined;
-  const nextVerse = verse.id < verses.length ? getVerseById(verse.id + 1) : undefined;
+  const allVerses = useMemo(() => mergeVerses(customVerses), [customVerses]);
+  const totalVersesCount = allVerses.length;
+  const currentIndex = useMemo(() => {
+    const idx = allVerses.findIndex((v) => v.id === verseId);
+    return idx >= 0 ? idx : 0;
+  }, [allVerses, verseId]);
+
+  const verse = allVerses[currentIndex] ?? allVerses[0];
+  const verseOrder = currentIndex + 1;
+  const prevVerse = currentIndex > 0 ? allVerses[currentIndex - 1] : undefined;
+  const nextVerse = currentIndex < totalVersesCount - 1 ? allVerses[currentIndex + 1] : undefined;
   const active = snapshot.status === "starting" || snapshot.status === "listening" || snapshot.status === "restarting";
 
   // 인식 도중 비어있지 않은 최신 텍스트를 항상 보존 (SttLab v0.3 검증 패턴)
@@ -139,7 +164,7 @@ export default function RecitationApp() {
   // 구절 전환 (사용자가 직접 버튼을 눌렀을 때만 이동, 항상 본문 표시 준비 상태)
   const selectVerse = useCallback(
     (targetId: number) => {
-      const target = getVerseById(targetId);
+      const target = findVerseInList(allVerses, targetId);
       if (!target) return;
       stop();
       reset();
@@ -152,7 +177,7 @@ export default function RecitationApp() {
         window.history.replaceState(null, "", `/?v=${target.id}`);
       }
     },
-    [reset, stop],
+    [allVerses, reset, stop],
   );
 
   // 경과 시간 표시 타이머
@@ -248,9 +273,13 @@ export default function RecitationApp() {
     stabilizer.current.reset();
   };
 
-  const completedCount = progress.completedIds.length;
+  const validIdSet = useMemo(() => new Set(allVerses.map((v) => v.id)), [allVerses]);
+  const completedCount = useMemo(
+    () => progress.completedIds.filter((id) => validIdSet.has(id)).length,
+    [progress.completedIds, validIdSet],
+  );
   const isCurrentCompleted = progress.completedIds.includes(verse.id);
-  const overallBarWidth = Math.round((completedCount / verses.length) * 100);
+  const overallBarWidth = totalVersesCount > 0 ? Math.round((completedCount / totalVersesCount) * 100) : 0;
 
   const finalPart = snapshot.finalText || (!snapshot.interimText ? effectiveTranscript : "");
   const interimPart = snapshot.interimText;
@@ -267,14 +296,14 @@ export default function RecitationApp() {
 
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-[#E8F4EE] px-2.5 py-1 text-xs font-bold text-[#1E4D3B]">
-              {completedCount} / {verses.length} 완료
+              {completedCount} / {totalVersesCount} 완료
             </span>
             <Link
               href="/verses"
               className="inline-flex items-center gap-1.5 rounded-full border border-[#E7E2D8] bg-white px-3 py-1 text-xs font-semibold text-[#1C1917] active:scale-[0.98]"
             >
               <ListIcon className="h-3.5 w-3.5" />
-              50구절
+              {totalVersesCount}구절
             </Link>
           </div>
         </div>
@@ -295,8 +324,8 @@ export default function RecitationApp() {
         <div className="mb-3 flex items-center justify-between gap-2 text-[13px]">
           <span className={`font-medium ${stage === "recording" ? "text-[#059669]" : "text-[#57534E]"}`}>
             {stage === "recording"
-              ? `${verse.id}번 구절 · 본문 숨김 상태`
-              : `${verse.id}번 구절 · 전체 ${verses.length}구절 중`}
+              ? `${verseOrder}번 구절 · 본문 숨김 상태`
+              : `${verseOrder}번 구절 · 전체 ${totalVersesCount}구절 중`}
           </span>
 
           {stage === "recording" ? (
@@ -327,7 +356,7 @@ export default function RecitationApp() {
             nextVerse={nextVerse}
             evaluation={finalEval}
             completedCount={completedCount}
-            totalVerses={verses.length}
+            totalVerses={totalVersesCount}
           />
         )}
 
@@ -430,7 +459,7 @@ export default function RecitationApp() {
                       : "bg-[#F2EFE9] text-[#1C1917]"
                   }`}
                 >
-                  50구절 목록
+                  {totalVersesCount}구절 목록
                 </Link>
               )}
             </>

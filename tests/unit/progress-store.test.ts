@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { addCustomVerse, deleteCustomVerse } from "@/modules/storage/customVersesStore";
 import {
   PROGRESS_STORAGE_KEY,
   createDefaultProgress,
   loadProgress,
   recordAttempt,
+  removeVerseProgress,
   resetProgress,
   setCurrentVerse,
   type StorageLike,
@@ -93,5 +95,50 @@ describe("progressStore", () => {
     const cleared = resetProgress(storage);
     expect(cleared).toEqual(createDefaultProgress());
     expect(loadProgress(storage)).toEqual(createDefaultProgress());
+  });
+
+  it("사용자가 추가한 구절(51번 이후)도 현재 구절 설정, 완료 기록, 복원이 정상 동작한다", () => {
+    const storage = createMemoryStorage();
+    const v51 = addCustomVerse({ reference: "시편 23:1", text: "여호와는 나의 목자시니" }, storage);
+    const v52 = addCustomVerse({ reference: "시편 23:2", text: "그가 나를 푸른 풀밭에 누이시며" }, storage);
+
+    let state = loadProgress(storage);
+    state = setCurrentVerse(state, v51.id, storage);
+    expect(state.currentVerseId).toBe(51);
+
+    state = recordAttempt(state, 3, 0.92, true, storage);
+    state = recordAttempt(state, v52.id, 0.964, true, storage);
+    state = recordAttempt(state, v51.id, 0.81, false, storage);
+
+    const reloaded = loadProgress(storage);
+    expect(reloaded.currentVerseId).toBe(51);
+    expect(reloaded.completedIds).toEqual([3, 52]);
+    expect(reloaded.bestScores[51]).toBe(81);
+    expect(reloaded.bestScores[52]).toBe(96.4);
+  });
+
+  it("사용자 추가 구절 삭제 시 removeVerseProgress로 완료 기록·점수·현재 구절을 깔끔히 정리한다", () => {
+    const storage = createMemoryStorage();
+    const v51 = addCustomVerse({ reference: "시편 23:1", text: "여호와는 나의 목자시니" }, storage);
+    const v52 = addCustomVerse({ reference: "시편 23:2", text: "그가 나를 푸른 풀밭에 누이시며" }, storage);
+
+    let state = loadProgress(storage);
+    state = setCurrentVerse(state, v51.id, storage);
+    state = recordAttempt(state, 1, 0.95, true, storage);
+    state = recordAttempt(state, v51.id, 0.93, true, storage);
+    state = recordAttempt(state, v52.id, 0.9, true, storage);
+
+    deleteCustomVerse(v51.id, storage);
+    state = removeVerseProgress(state, v51.id, storage);
+
+    expect(state.currentVerseId).toBe(1);
+    expect(state.completedIds).toEqual([1, 52]);
+    expect(state.bestScores[51]).toBeUndefined();
+    expect(state.bestScores[52]).toBe(90);
+
+    const reloaded = loadProgress(storage);
+    expect(reloaded.currentVerseId).toBe(1);
+    expect(reloaded.completedIds).toEqual([1, 52]);
+    expect(reloaded.bestScores[51]).toBeUndefined();
   });
 });

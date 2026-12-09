@@ -42,7 +42,7 @@ export interface LockedEvaluation {
 
 interface ReadyOrRecordingCardProps {
   stage: "ready" | "recording";
-  verse: Verse;
+  verse: Verse & { isCustom?: boolean };
   status: SttStatus;
   finalPart: string;
   interimPart: string;
@@ -70,7 +70,14 @@ export function ReadyOrRecordingCard({
       }`}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-bold tracking-tight text-[#1E4D3B]">{verse.reference}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-lg font-bold tracking-tight text-[#1E4D3B]">{verse.reference}</h2>
+          {verse.isCustom && (
+            <span className="rounded-full border border-[#E7DFD3] bg-[#F5EFE6] px-2 py-0.5 text-[11px] font-bold text-[#78350F]">
+              내 구절
+            </span>
+          )}
+        </div>
 
         {stage === "ready" ? (
           <span className="rounded-full bg-[#F2EFE9] px-3 py-1 text-xs font-medium text-[#57534E]">본문 읽기</span>
@@ -175,7 +182,7 @@ export function PassedResultView({
         ) : (
           <div className="mt-5 rounded-2xl bg-[#E8F4EE] px-4 py-4">
             <p className="text-sm font-bold text-[#1E4D3B]">
-              {isAllDone ? "50구절 전체 암송을 완주하셨습니다!" : "마지막 50번 구절을 통과했습니다!"}
+              {isAllDone ? `${totalVerses}구절 전체 암송을 완주하셨습니다!` : `마지막 ${totalVerses}번 구절을 통과했습니다!`}
             </p>
             <p className="mt-1 text-xs text-[#57534E]">
               현재 {completedCount} / {totalVerses}구절 완료
