@@ -1,6 +1,12 @@
 import { jamoDistance, decomposeSyllable } from "./hangulJamo";
-import { phoneticCharKey } from "./phoneticNormalizer";
+import {
+  buildPhoneticProfiles,
+  isPhoneticProfileMatch,
+  phoneticProfileDistance,
+  type PhoneticCharProfile,
+} from "./phoneticNormalizer";
 import { applyConfusionDict } from "./bibleConfusionDict";
+import { normalizeNumbers } from "./numberNormalizer";
 
 export const PASS_THRESHOLD = 0.88;
 export const VERDICT_PASS = "통과" as const;
@@ -43,11 +49,16 @@ function stripNonText(s: string): string {
 }
 
 /** 음절 치환 비용(0~1)과 상태 */
-function substitution(refCh: string, hypCh: string, refKey: string, hypKey: string): { cost: number; status: CharStatus } {
+function substitution(
+  refCh: string,
+  hypCh: string,
+  refProf: PhoneticCharProfile,
+  hypProf: PhoneticCharProfile,
+): { cost: number; status: CharStatus } {
   if (refCh === hypCh) return { cost: 0, status: "correct" };
-  if (refKey === hypKey) return { cost: 0.05, status: "similar" };
+  if (isPhoneticProfileMatch(refProf, hypProf)) return { cost: 0.05, status: "similar" };
   if (decomposeSyllable(refCh) && decomposeSyllable(hypCh)) {
-    const d = jamoDistance(refCh, hypCh);
+    const d = Math.min(jamoDistance(refCh, hypCh), phoneticProfileDistance(refProf, hypProf));
     if (d === 1) return { cost: 0.3, status: "similar" };
     if (d === 2) return { cost: 0.7, status: "wrong" };
   }
@@ -66,18 +77,41 @@ function substitution(refCh: string, hypCh: string, refKey: string, hypKey: stri
  */
 export function gradeRecitation(reference: string, hypothesis: string, opts: GradeOptions = {}): GradeResult {
   const threshold = opts.threshold ?? PASS_THRESHOLD;
-  const refWords = reference.split(/\s+/).filter((w) => stripNonText(w));
+  const preCorrected = opts.useConfusionDict === false ? hypothesis : applyConfusionDict(hypothesis, reference);
+  const normalizedReference = normalizeNumbers(reference, preCorrected);
+  const normalizedHypNumbers = normalizeNumbers(preCorrected, normalizedReference);
+  const corrected =
+    opts.useConfusionDict === false
+      ? normalizedHypNumbers
+      : applyConfusionDict(normalizedHypNumbers, normalizedReference);
+
+  const rawRefTokens = reference.split(/\s+/);
+  const normRefTokens = normalizedReference.split(/\s+/);
+  const refWords: string[] = [];
+  const normRefWords: string[] = [];
   const refChars: string[] = [];
   const charWord: number[] = [];
-  refWords.forEach((w, wi) => {
-    for (const ch of stripNonText(w)) {
+
+  for (let ti = 0; ti < rawRefTokens.length; ti++) {
+    const rawWord = rawRefTokens[ti];
+    if (!stripNonText(rawWord)) continue;
+    const wi = refWords.length;
+    refWords.push(rawWord);
+    const normWord = normRefTokens[ti] ?? rawWord;
+    normRefWords.push(normWord);
+    for (const ch of stripNonText(normWord)) {
       refChars.push(ch);
       charWord.push(wi);
     }
-  });
+  }
 
-  const corrected = opts.useConfusionDict === false ? hypothesis : applyConfusionDict(hypothesis, reference);
-  const hypChars = Array.from(stripNonText(corrected));
+  const hypWords = corrected.split(/\s+/).filter((w) => stripNonText(w));
+  const hypChars: string[] = [];
+  for (const w of hypWords) {
+    for (const ch of stripNonText(w)) {
+      hypChars.push(ch);
+    }
+  }
   const R = refChars.length;
   const H = hypChars.length;
 
@@ -86,8 +120,8 @@ export function gradeRecitation(reference: string, hypothesis: string, opts: Gra
   let insertions = 0;
 
   if (R > 0 && H > 0) {
-    const refKeys = refChars.map(phoneticCharKey);
-    const hypKeys = hypChars.map(phoneticCharKey);
+    const refProfiles = buildPhoneticProfiles(normRefWords);
+    const hypProfiles = buildPhoneticProfiles(hypWords);
     const W = H + 1;
     const dp = new Float64Array((R + 1) * W);
     const bt = new Uint8Array((R + 1) * W); // 1=대응, 2=원문 누락, 3=군더더기 삽입
@@ -98,7 +132,7 @@ export function gradeRecitation(reference: string, hypothesis: string, opts: Gra
     // dp[0][j] = 0 : 인식문 앞부분 군더더기는 무료
     for (let i = 1; i <= R; i++) {
       for (let j = 1; j <= H; j++) {
-        const sub = substitution(refChars[i - 1], hypChars[j - 1], refKeys[i - 1], hypKeys[j - 1]).cost;
+        const sub = substitution(refChars[i - 1], hypChars[j - 1], refProfiles[i - 1], hypProfiles[j - 1]).cost;
         const diag = dp[(i - 1) * W + (j - 1)] + sub;
         const up = dp[(i - 1) * W + j] + 1;
         const left = dp[i * W + (j - 1)] + 1;
@@ -130,7 +164,7 @@ export function gradeRecitation(reference: string, hypothesis: string, opts: Gra
     while (i > 0) {
       const move = j === 0 ? 2 : bt[i * W + j];
       if (move === 1) {
-        const s = substitution(refChars[i - 1], hypChars[j - 1], refKeys[i - 1], hypKeys[j - 1]);
+        const s = substitution(refChars[i - 1], hypChars[j - 1], refProfiles[i - 1], hypProfiles[j - 1]);
         statuses[i - 1] = s.status;
         if (s.status !== "wrong") credit += 1 - s.cost;
         i--;

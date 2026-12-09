@@ -1,3 +1,4 @@
+import { selectBestAlternative } from "./alternativeSelector";
 import { foldSessionResults, mergeTranscripts } from "./transcriptMerger";
 import type {
   RecognitionErrorEventLike,
@@ -32,6 +33,8 @@ export interface LongSttOptions {
   factory: RecognitionFactory;
   mode?: SttMode;
   lang?: string;
+  /** 현재 암송 중인 구절 본문 힌트 (다중 인식 후보 중 최적 발음 후보 선택에 사용) */
+  referenceText?: string;
   /** onend 후 재시작까지 대기 (InvalidStateError 방지) */
   restartDelayMs?: number;
   /** 이 시간 동안 아무 이벤트가 없으면 엔진이 멈춘 것으로 보고 강제 재시작 */
@@ -91,6 +94,7 @@ export class LongSttController {
   private readonly onUpdate?: (s: SttSnapshot) => void;
   private readonly onLog?: (e: SttLogEntry) => void;
   private readonly now: () => number;
+  private referenceText?: string;
 
   private status: SttStatus = "idle";
   private committed = "";
@@ -115,6 +119,11 @@ export class LongSttController {
     this.onUpdate = opts.onUpdate;
     this.onLog = opts.onLog;
     this.now = opts.now ?? (() => Date.now());
+    this.referenceText = opts.referenceText;
+  }
+
+  setReferenceText(referenceText?: string): void {
+    this.referenceText = referenceText;
   }
 
   getSnapshot(): SttSnapshot {
@@ -213,7 +222,7 @@ export class LongSttController {
     rec.lang = this.lang;
     rec.continuous = this.mode === "continuous";
     rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    rec.maxAlternatives = 5;
     const s: Session = { rec, slotText: [], slotFinal: [], hadResult: false, closing: false };
     this.session = s;
 
@@ -254,7 +263,7 @@ export class LongSttController {
     // 항상 0번부터 전체 슬롯을 스캔하고, 비어있지 않은 텍스트만 덮어써서 발화 손실을 원천 차단한다.
     for (let i = 0; i < ev.results.length; i++) {
       const r = ev.results[i];
-      const t = ((r && r.length > 0 ? r[0].transcript : "") ?? "").replace(/\s+/g, " ").trim();
+      const t = selectBestAlternative(r, this.referenceText);
       if (t) s.slotText[i] = t;
       if (r.isFinal || s.closing) s.slotFinal[i] = true;
     }

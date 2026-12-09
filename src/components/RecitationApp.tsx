@@ -100,8 +100,6 @@ export default function RecitationApp() {
     }
   }, [urlVerseId]);
 
-  const { snapshot, supported, start, stop, reset } = useLongKoreanStt({ mode });
-
   const allVerses = useMemo(() => mergeVerses(customVerses), [customVerses]);
   const totalVersesCount = allVerses.length;
   const currentIndex = useMemo(() => {
@@ -110,6 +108,10 @@ export default function RecitationApp() {
   }, [allVerses, verseId]);
 
   const verse = allVerses[currentIndex] ?? allVerses[0];
+  const { snapshot, supported, start, stop, reset } = useLongKoreanStt({
+    mode,
+    referenceText: verse.text,
+  });
   const verseOrder = currentIndex + 1;
   const prevVerse = currentIndex > 0 ? allVerses[currentIndex - 1] : undefined;
   const nextVerse = currentIndex < totalVersesCount - 1 ? allVerses[currentIndex + 1] : undefined;

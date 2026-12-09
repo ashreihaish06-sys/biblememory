@@ -262,4 +262,100 @@ describe("LongSttController", () => {
     expect(last().transcript).toBe("");
     expect(last().status).toBe("idle");
   });
+
+  it("sets maxAlternatives to 5 on recognition instances", () => {
+    const { factory, controller } = setup();
+    controller.start();
+    expect(factory.latest().maxAlternatives).toBe(5);
+  });
+
+  it("picks the alternative with highest phonetic/jamo similarity to referenceText", () => {
+    const referenceText =
+      "내가 아버지께 구하겠으니 그가 또 다른 보혜사를 너희에게 주사 영원토록 너희와 함께 있게 하리니";
+    const { factory, controller, last } = setup({ referenceText });
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([
+      {
+        transcript: "그가 또 다른 부회사를 너희에게 주사",
+        alternatives: [
+          "그가 또 다른 부회사를 너희에게 주사",
+          "그가 또 다른 보회사를 너희에게 주사",
+          "그가 또 다른 보혜사를 너희에게 주사",
+          "그가 또",
+        ],
+        isFinal: true,
+      },
+    ]);
+    expect(last().transcript).toBe("그가 또 다른 보혜사를 너희에게 주사");
+  });
+
+  it("prefers connected-speech G2P and number-matching alternatives over wrong-jamo alternatives", () => {
+    const { factory, controller, last } = setup({
+      referenceText: "내가 그리스도와 함께 십자가에 못 박혔나니 너희의 온전한 십일조를 창고에 들여",
+    });
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([
+      {
+        transcript: "십자가에 못 박연나니",
+        alternatives: ["십자가에 못 박연나니", "십자가에 못 바켬나니", "십자가에 못 바켠나니"],
+        isFinal: true,
+      },
+      {
+        transcript: "너희의 온전한 12조를",
+        alternatives: ["너희의 온전한 12조를", "너희의 온전한 11조를"],
+        isFinal: true,
+      },
+    ]);
+    expect(last().transcript).toBe("십자가에 못 바켠나니 너희의 온전한 11조를");
+  });
+
+  it("keeps r[0] when referenceText is omitted or when spoken text is unrelated", () => {
+    const noHint = setup();
+    noHint.controller.start();
+    noHint.factory.latest().emitStart();
+    noHint.factory.latest().emitResults([
+      {
+        transcript: "그가 또 다른 부회사를",
+        alternatives: ["그가 또 다른 부회사를", "그가 또 다른 보혜사를"],
+        isFinal: true,
+      },
+    ]);
+    expect(noHint.last().transcript).toBe("그가 또 다른 부회사를");
+
+    const wrongVerse = setup({
+      referenceText: "하나님이 세상을 이처럼 사랑하사 독생자를 주셨으니",
+    });
+    wrongVerse.controller.start();
+    wrongVerse.factory.latest().emitStart();
+    wrongVerse.factory.latest().emitResults([
+      {
+        transcript: "여호와는 나의 목자시니 내게 부족함이",
+        alternatives: ["여호와는 나의 목자시니 내게 부족함이", "여호와는"],
+        isFinal: true,
+      },
+    ]);
+    expect(wrongVerse.last().transcript).toBe("여호와는 나의 목자시니 내게 부족함이");
+  });
+
+  it("updates referenceText hint dynamically via setReferenceText", () => {
+    const { factory, controller, last } = setup({
+      referenceText: "하나님이 세상을 이처럼 사랑하사",
+    });
+    controller.setReferenceText("믿음은 바라는 것들의 실상이요 보이지 않는 것들의 증거니");
+    controller.start();
+    const rec = factory.latest();
+    rec.emitStart();
+    rec.emitResults([
+      {
+        transcript: "미드은 바라는 것들의 실상이요",
+        alternatives: ["미드은 바라는 것들의 실상이요", "믿음은 바라는 것들의 실상이요"],
+        isFinal: true,
+      },
+    ]);
+    expect(last().transcript).toBe("믿음은 바라는 것들의 실상이요");
+  });
 });

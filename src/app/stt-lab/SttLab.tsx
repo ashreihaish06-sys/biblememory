@@ -73,10 +73,13 @@ export default function SttLab() {
     setMode(recommendedMode(p));
   }, []);
 
-  const onLog = useCallback((e: SttLogEntry) => setLogs((prev) => [...prev.slice(-299), e]), []);
-  const { snapshot, supported, start, stop, reset } = useLongKoreanStt({ mode, onLog });
-
   const verse = verses.find((v) => v.id === verseId)!;
+  const onLog = useCallback((e: SttLogEntry) => setLogs((prev) => [...prev.slice(-299), e]), []);
+  const { snapshot, supported, start, stop, reset } = useLongKoreanStt({
+    mode,
+    referenceText: verse.text,
+    onLog,
+  });
   const active = snapshot.status === "starting" || snapshot.status === "listening" || snapshot.status === "restarting";
 
   // 인식 도중 비어있지 않은 최신 텍스트를 항상 보존 (어떤 브라우저 이벤트로도 유실되지 않도록 이중 보호)

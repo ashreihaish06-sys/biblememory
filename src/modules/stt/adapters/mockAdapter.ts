@@ -8,6 +8,8 @@ import type {
 export interface MockResultInput {
   transcript: string;
   isFinal: boolean;
+  /** 다중 후보 시뮬레이션용 (생략 시 [transcript] 단일 후보) */
+  alternatives?: readonly string[];
 }
 
 /**
@@ -56,11 +58,20 @@ export class MockRecognition implements RecognitionLike {
    */
   emitResults(results: MockResultInput[], resultIndex = 0): void {
     this.results = results;
-    const list: RecognitionResultLike[] = results.map((r) => ({
-      isFinal: r.isFinal,
-      length: 1,
-      0: { transcript: r.transcript, confidence: 0.9 },
-    }));
+    const list: RecognitionResultLike[] = results.map((r) => {
+      const alts = r.alternatives && r.alternatives.length > 0 ? r.alternatives : [r.transcript];
+      const slot: Record<number, { transcript: string; confidence?: number }> & {
+        isFinal: boolean;
+        length: number;
+      } = {
+        isFinal: r.isFinal,
+        length: alts.length,
+      };
+      alts.forEach((t, idx) => {
+        slot[idx] = { transcript: t, confidence: Math.max(0.5, 0.9 - idx * 0.05) };
+      });
+      return slot;
+    });
     const ev: RecognitionEventLike = { resultIndex, results: list };
     this.onresult?.(ev);
   }

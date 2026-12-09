@@ -18,6 +18,8 @@ const INITIAL: SttSnapshot = {
 
 export interface UseLongKoreanSttOptions {
   mode: SttMode;
+  /** 현재 암송 중인 성경 구절 본문 힌트 (선택값, 다중 후보 중 최적 발음 후보 선택에 활용) */
+  referenceText?: string;
   /** 테스트/E2E에서 Mock 엔진 주입용. 생략 시 브라우저 Web Speech API 사용 */
   factory?: RecognitionFactory;
   onLog?: (entry: SttLogEntry) => void;
@@ -42,6 +44,8 @@ export function useLongKoreanStt(opts: UseLongKoreanSttOptions): UseLongKoreanSt
   const wakeLockRef = useRef<WakeLockManager | null>(null);
   const onLogRef = useRef(opts.onLog);
   onLogRef.current = opts.onLog;
+  const referenceTextRef = useRef(opts.referenceText);
+  referenceTextRef.current = opts.referenceText;
 
   useEffect(() => {
     const factory = opts.factory ?? createWebSpeechFactory();
@@ -55,6 +59,7 @@ export function useLongKoreanStt(opts: UseLongKoreanSttOptions): UseLongKoreanSt
     const controller = new LongSttController({
       factory,
       mode: opts.mode,
+      referenceText: referenceTextRef.current,
       onUpdate: (s) => {
         setSnapshot(s);
         if (s.status === "stopped" || s.status === "error" || s.status === "idle") void wakeLock.release();
@@ -68,6 +73,10 @@ export function useLongKoreanStt(opts: UseLongKoreanSttOptions): UseLongKoreanSt
       controllerRef.current = null;
     };
   }, [opts.factory, opts.mode]);
+
+  useEffect(() => {
+    controllerRef.current?.setReferenceText(opts.referenceText);
+  }, [opts.referenceText]);
 
   const start = useCallback(() => {
     const c = controllerRef.current;
